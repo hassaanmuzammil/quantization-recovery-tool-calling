@@ -369,3 +369,28 @@ Experiment 2 (59.69%) because this repair also drops extra keys next to
 - xLAM training removes abstention. All 10,000 xLAM rows contain a call.
   Repaired `live_irrelevance` is 16.29% for xLAM KD and 6.00% for SFT, vs
   57–59% for q4 and OpenHermes KD and 81.11% for BF16.
+
+## Experiment 7: Calibrated 2-bit Quantization (AWQ) of Gate/Up
+
+### Description
+
+Test whether AWQ, a calibrated quantizer, does less damage than our RTN
+quantizer. Same setup as q2 in Experiment 2 (gate/up only, 2-bit, group
+size 32), no recovery training. Calibrated on 256 OpenHermes examples
+(no overlap with OpenHermes-10k). Script:
+`src/calibrated_quantization.py --method awq`.
+
+### Results
+
+| Benchmark | BF16 | q2 RTN | q2 AWQ |
+|---|---:|---:|---:|
+| HellaSwag (`acc_norm`) | 69.10% | 52.11% | 60.55% |
+| MMLU | 70.55% | 48.48% | 58.80% |
+| IFEval (prompt-level strict) | 83.36% | 49.54% | 66.36% |
+| BFCL `live_simple` | 79.46% | 0.00% | 6.59% |
+
+### Takeaway
+
+- AWQ clearly beats RTN on general benchmarks (+8 to +17 points).
+- Tool calling barely improves (0.00% → 6.59%; BF16 is 79.46%), so the
+  tool-calling collapse is not an artifact of RTN.

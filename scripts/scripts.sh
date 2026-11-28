@@ -31,6 +31,17 @@ python -m src.prepare_degraded \
     --bits 2 \
     --group-size 32
 
+# Calibrated 2-bit gate/up quantization (GPTQ / AWQ), saved as BF16
+python -m src.calibrated_quantization \
+  --method awq \
+  --model ~/.cache/huggingface/hub/models--Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554 \
+  --output ~/.cache/huggingface/hub/models--Qwen--Qwen3-4B-Instruct-2507-awq2-gate-up-g32
+
+python -m src.calibrated_quantization \
+  --method gptq \
+  --model ~/.cache/huggingface/hub/models--Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554 \
+  --output ~/.cache/huggingface/hub/models--Qwen--Qwen3-4B-Instruct-2507-gptq2-gate-up-g32
+
 python -m src.verify_quantization \
   --model ~/.cache/huggingface/hub/models--Qwen--Qwen3-4B-Instruct-2507-q2-gate-up-g32 \
   --bits 2 \
