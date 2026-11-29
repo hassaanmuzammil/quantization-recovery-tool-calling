@@ -3,10 +3,12 @@ from __future__ import annotations
 from dataclasses import replace
 import json
 import math
+import os
 from pathlib import Path
 import random
 
 import torch
+import torch.distributed as dist
 from torch.utils.tensorboard import SummaryWriter
 from transformers import get_linear_schedule_with_warmup
 
@@ -14,6 +16,62 @@ from .adapters import add_lora_adapters, save_adapter_checkpoint
 from .distillation import assistant_labels, batches, distillation_loss, read_texts, sft_loss
 from .model_utils import load_model, load_tokenizer, set_seed
 from .recover_config import RecoverLoRAConfig
+
+
+class _NullWriter:
+    """Stands in for SummaryWriter on non-main ranks so only rank 0 logs."""
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
+def _world_size() -> int:
+    return dist.get_world_size() if dist.is_initialized() else 1
+
+
+def _rank() -> int:
+    return dist.get_rank() if dist.is_initialized() else 0
+
+
+def _is_main() -> bool:
+    return _rank() == 0
+
+
+def _log(message: str) -> None:
+    if _is_main():
+        print(message, flush=True)
+
+
+def _setup_distributed(config: RecoverLoRAConfig) -> RecoverLoRAConfig:
+    """Join the process group when launched by torchrun with more than one process.
+
+    Each process uses the GPU given by LOCAL_RANK, overriding ``config.device``.
+    """
+    if int(os.environ.get("WORLD_SIZE", "1")) <= 1:
+        return config
+    local_rank = int(os.environ["LOCAL_RANK"])
+    torch.cuda.set_device(local_rank)
+    dist.init_process_group(backend="nccl")
+    return replace(config, device=f"cuda:{local_rank}")
+
+
+def _sum_across_ranks(values: list[float]) -> list[float]:
+    if _world_size() == 1:
+        return values
+    tensor = torch.tensor(values, dtype=torch.float64, device=torch.cuda.current_device())
+    dist.all_reduce(tensor, op=dist.ReduceOp.SUM)
+    return tensor.tolist()
+
+
+def _sum_gradients(parameters: list[torch.nn.Parameter]) -> None:
+    """Sum gradients over ranks so the update matches single-GPU accumulation."""
+    if _world_size() == 1:
+        return
+    for parameter in parameters:
+        if parameter.grad is None:
+            # This rank had no micro-batch in a short final group.
+            parameter.grad = torch.zeros_like(parameter)
+        dist.all_reduce(parameter.grad, op=dist.ReduceOp.SUM)
 
 
 def _rng_state() -> dict:
@@ -108,10 +166,12 @@ def _validation_loss(model, teacher, tokenizer, texts, config: RecoverLoRAConfig
 
     total_loss = 0.0
     total_tokens = 0
-    for batch in batches(texts, config.batch_size):
+    all_batches = list(batches(texts, config.batch_size))
+    for batch in all_batches[_rank() :: _world_size()]:
         loss, tokens = _batch_loss(model, teacher, tokenizer, batch, config)
         total_loss += loss.item() * tokens
         total_tokens += tokens
+    total_loss, total_tokens = _sum_across_ranks([total_loss, float(total_tokens)])
     return total_loss / total_tokens
 
 
@@ -138,6 +198,13 @@ def _resolve_lora_targets(config: RecoverLoRAConfig) -> RecoverLoRAConfig:
 
 
 def train(config: RecoverLoRAConfig, synthetic_data: Path, checkpoint: Path) -> None:
+    """Train the adapter on one GPU, or on several when launched with torchrun.
+
+    With N processes, each optimizer step's ``gradient_accumulation_steps``
+    micro-batches are split across the N GPUs and the gradients are summed, so
+    the effective batch, step count and checkpoints match a single-GPU run.
+    """
+    config = _setup_distributed(config)
     set_seed(config.seed)
     config = _resolve_lora_targets(config)
     if config.loss not in ("kd", "sft"):
@@ -163,7 +230,7 @@ def train(config: RecoverLoRAConfig, synthetic_data: Path, checkpoint: Path) -> 
     train_texts, validation_texts = _split_texts(texts, config.validation_split, config.seed)
     log_dir = Path(config.log_dir) if config.log_dir else Path(config.output_dir) / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    writer = SummaryWriter(log_dir=str(log_dir))
+    writer = SummaryWriter(log_dir=str(log_dir)) if _is_main() else _NullWriter()
     writer.add_text(
         "run/config",
         json.dumps(
@@ -194,16 +261,13 @@ def train(config: RecoverLoRAConfig, synthetic_data: Path, checkpoint: Path) -> 
         )
     writer.add_scalar("data/train_examples", len(train_texts), 0)
     writer.add_scalar("data/validation_examples", len(validation_texts), 0)
-    print(
+    _log(
         f"Using {len(train_texts)} training examples and "
-        f"{len(validation_texts)} validation examples",
-        flush=True,
+        f"{len(validation_texts)} validation examples on {_world_size()} GPU(s)"
     )
     batch_count = math.ceil(len(train_texts) / config.batch_size)
-    optimizer = torch.optim.AdamW(
-        (parameter for parameter in student.parameters() if parameter.requires_grad),
-        lr=config.learning_rate,
-    )
+    trainable_parameters = [parameter for parameter in student.parameters() if parameter.requires_grad]
+    optimizer = torch.optim.AdamW(trainable_parameters, lr=config.learning_rate)
     scheduler = get_linear_schedule_with_warmup(
         optimizer,
         num_warmup_steps=config.warmup_steps,
@@ -239,7 +303,7 @@ def train(config: RecoverLoRAConfig, synthetic_data: Path, checkpoint: Path) -> 
         start_group_start = state["next_group_start"]
         next_validation = state["next_validation"]
         _restore_rng_state(state["rng"])
-        print(f"Resumed training from {resume_dir} at step {total_steps}", flush=True)
+        _log(f"Resumed training from {resume_dir} at step {total_steps}")
 
     if config.save_every_steps < 0:
         raise ValueError("save_every_steps must be non-negative")
@@ -252,10 +316,12 @@ def train(config: RecoverLoRAConfig, synthetic_data: Path, checkpoint: Path) -> 
             group = epoch_batches[group_start : group_start + config.gradient_accumulation_steps]
             group_size = len(group)
             group_loss = 0.0
-            for batch in group:
+            for batch in group[_rank() :: _world_size()]:
                 loss, _ = _batch_loss(student, teacher, tokenizer, batch, config)
                 group_loss += loss.item()
                 (loss / group_size).backward()
+            _sum_gradients(trainable_parameters)
+            (group_loss,) = _sum_across_ranks([group_loss])
             optimizer.step()
             scheduler.step()
             optimizer.zero_grad(set_to_none=True)
@@ -265,26 +331,22 @@ def train(config: RecoverLoRAConfig, synthetic_data: Path, checkpoint: Path) -> 
             writer.add_scalar("train/learning_rate", scheduler.get_last_lr()[0], total_steps)
             writer.add_scalar("train/epoch", epoch + 1, total_steps)
             writer.flush()
-            print(
+            _log(
                 f"epoch {epoch + 1}/{config.epochs} | "
-                f"step {total_steps} | loss {train_loss:.6f}",
-                flush=True,
+                f"step {total_steps} | loss {train_loss:.6f}"
             )
 
             if validation_texts and total_steps >= next_validation:
                 student.eval()
                 validation = _validation_loss(student, teacher, tokenizer, validation_texts, config)
                 student.train()
-                print(
-                    f"step {total_steps} | validation_loss {validation:.6f}",
-                    flush=True,
-                )
+                _log(f"step {total_steps} | validation_loss {validation:.6f}")
                 writer.add_scalar("validation/loss", validation, total_steps)
                 writer.flush()
                 while next_validation <= total_steps:
                     next_validation += config.validation_interval_steps
 
-            if config.save_every_steps and total_steps % config.save_every_steps == 0:
+            if _is_main() and config.save_every_steps and total_steps % config.save_every_steps == 0:
                 next_epoch = epoch
                 next_group_start = group_start + config.gradient_accumulation_steps
                 if next_group_start >= len(epoch_batches):
@@ -316,16 +378,20 @@ def train(config: RecoverLoRAConfig, synthetic_data: Path, checkpoint: Path) -> 
                     next_validation,
                 )
 
-    _save_training_checkpoint(
-        student,
-        tokenizer,
-        checkpoint / "_latest",
-        config,
-        optimizer,
-        scheduler,
-        total_steps,
-        config.epochs,
-        0,
-        next_validation,
-    )
+    if _is_main():
+        _save_training_checkpoint(
+            student,
+            tokenizer,
+            checkpoint / "_latest",
+            config,
+            optimizer,
+            scheduler,
+            total_steps,
+            config.epochs,
+            0,
+            next_validation,
+        )
     writer.close()
+    if dist.is_initialized():
+        dist.barrier()
+        dist.destroy_process_group()
