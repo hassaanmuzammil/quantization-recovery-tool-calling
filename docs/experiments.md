@@ -374,87 +374,127 @@ Experiment 2 (59.69%) because this repair also drops extra keys next to
 
 ### Description
 
-Test whether AWQ, a calibrated quantizer, does less damage than our RTN
-quantizer. Same setup as q2 in Experiment 2 (gate/up only, 2-bit, group
-size 32), no recovery training. Calibrated on 256 OpenHermes examples
-(no overlap with OpenHermes-10k). Script:
-`src/calibrated_quantization.py --method awq`.
+Test whether AWQ, a calibrated quantizer, does less damage than RTN, and
+whether the gap remains after OpenHermes-10k KD.
+
+RTN (round-to-nearest) is the uncalibrated quantizer used in Experiments
+2–6. It rounds each weight to the nearest level of its group's min–max grid
+(`src/gate_up_quantization.py`) without using any data. The model called "q2" in those experiments is called
+"q2 RTN" here. This
+experiment also found a RoPE bug in our BFCL setup (see below), so the RTN
+models were re-evaluated on BFCL alongside the AWQ models.
+
+### Setup
+
+**Quantization:** AWQ with the same settings as q2 in Experiment 2 (gate/up
+only, 2-bit, group size 32). Calibrated on 256 OpenHermes examples, none of
+them in OpenHermes-10k. Script: `src/calibrated_quantization.py --method awq`.
+
+**Recovery (q2 AWQ + KD):** same as Experiment 2, except:
+
+- Degraded model: q2 AWQ instead of q2 RTN
+- Batch size: 1 (Experiment 2: 2)
+- Effective batch: 32 with gradient accumulation 32 (Experiment 2: 64); 297 optimizer steps
+- GPU: 2× NVIDIA A100 40 GB with DDP (Experiment 2: 1× H100 80 GB)
+- Checkpoints: `ckpts/qwen3_4b_awq2_gate_up_g32_openhermes/`
+
+### BFCL issue: wrong RoPE base
+
+**Cause:** we save checkpoints with transformers 5.x, whose `config.json` stores
+RoPE settings only under `rope_parameters`. The BFCL serving environment
+(vLLM / SGLang on transformers 4.x) reads only a top-level `rope_theta`.
+When that key is missing, it silently uses the default of 10,000 instead of
+Qwen3's 5,000,000, so every checkpoint we saved was served with the wrong
+position encoding.
+
+**Evidence:** the same q2 AWQ weights score 1.55% on `live_simple` with
+`rope_theta` 10,000 and 46.51% with 5,000,000. At 10,000, all 254 failures
+are unparseable calls ("wrong number of functions"), the same failure mode
+that earlier experiments attributed to quantization.
+
+**What it invalidates:** every BFCL result for a model we saved. That is
+all non-BF16 BFCL scores in Experiments 2–6: official scores, formatting-repaired
+scores, failure analyses, and the conclusions drawn from them (e.g. that
+KD cannot fix formatting).
+
+- Experiment 2: q2 and q2 + OpenHermes KD
+- Experiment 3: q4 and q2
+- Experiment 4: xLAM KD vs OpenHermes KD
+- Experiment 5: xLAM SFT
+- Experiment 6: every non-BF16 row in both tables
+
+**Not affected:** BF16 original (it loads from the Hugging Face snapshot,
+which has a top-level `rope_theta`); HellaSwag, MMLU and IFEval in every
+experiment (run in transformers 5.x); Experiment 1 (Llama, no BFCL).
+
+**Fix:** `src/config_compat.py` writes a top-level `rope_theta` (and
+`rope_scaling`) next to `rope_parameters` after saving. All BFCL results
+below use patched configs. q4, xLAM KD and xLAM SFT have not been rerun yet.
 
 ### Results
 
-| Benchmark | BF16 | q2 RTN | q2 AWQ |
-|---|---:|---:|---:|
-| HellaSwag (`acc_norm`) | 69.10% | 52.11% | 60.55% |
-| MMLU | 70.55% | 48.48% | 58.80% |
-| IFEval (prompt-level strict) | 83.36% | 49.54% | 66.36% |
-| BFCL `live_simple` | 79.46% | 0.00% | 6.59% |
+#### General benchmarks
+
+| Dataset | Category | BF16 | q2 RTN | q2 RTN + KD | q2 AWQ | q2 AWQ + KD |
+|---|---|---:|---:|---:|---:|---:|
+| HellaSwag | `acc,none` | 52.55% | 39.99% | 48.31% | 45.92% | 48.39% |
+| HellaSwag | `acc_norm,none` | 69.10% | 52.11% | 64.29% | 60.70% | 64.16% |
+| MMLU | Overall accuracy | 70.55% | 48.48% | 62.43% | 59.10% | 63.52% |
+| MMLU | STEM | 71.55% | 46.88% | 62.64% | 58.04% | 62.00% |
+| MMLU | Other | 74.54% | 52.01% | 66.72% | 61.96% | 67.11% |
+| MMLU | Social sciences | 80.47% | 56.71% | 71.63% | 68.77% | 74.20% |
+| MMLU | Humanities | 60.74% | 41.83% | 53.45% | 51.60% | 55.18% |
+| IFEval | Prompt-level strict | 83.36% | 49.54% | 74.68% | 64.33% | 71.16% |
+| IFEval | Instruction-level strict | 88.37% | 62.83% | 82.13% | 74.94% | 80.34% |
+| IFEval | Prompt-level loose | 86.51% | 53.79% | 77.82% | 71.90% | 75.05% |
+| IFEval | Instruction-level loose | 90.41% | 66.07% | 84.53% | 80.46% | 83.09% |
+
+The q2 AWQ values are re-runs in the KD model's environment. A first run
+was within 2 points (HellaSwag `acc_norm` 60.55%, MMLU 58.80%, IFEval
+prompt-level strict 66.36%).
+
+#### BFCL (corrected RoPE)
+
+FC mode, official scores (no format repair). BF16 is the Experiment 6 run.
+
+| Model | `simple_python` (400) | `multiple` (200) | `parallel` (200) | `live_simple` (258) | `live_multiple` (1,053) | `live_irrelevance` (884) |
+|---|---:|---:|---:|---:|---:|---:|
+| BF16 original | 95.25% | 93.00% | 92.50% | 79.46% | 76.45% | 81.11% |
+| q2 RTN | 1.00% | 5.00% | 0.00% | 3.10% | 1.90% | 99.21% |
+| q2 RTN + KD | 94.25% | 92.50% | 86.50% | 72.09% | 68.76% | 72.62% |
+| q2 AWQ | 71.75% | 82.00% | 18.00% | 46.51% | 53.85% | 87.10% |
+| q2 AWQ + KD | 93.75% | 93.00% | 83.50% | 75.58% | 73.12% | 68.10% |
 
 ### Takeaway
 
-- AWQ clearly beats RTN on general benchmarks (+8 to +17 points).
-- Tool calling barely improves (0.00% → 6.59%; BF16 is 79.46%), so the
-  tool-calling collapse is not an artifact of RTN.
+**Before recovery:**
 
-**Note (2026-11-28): the BFCL row above is invalid; rerun pending.** The
-quantized checkpoints are saved with transformers 5.x, which stores RoPE only
-as `rope_parameters` in `config.json`. The BFCL serving stack (transformers
-4.x) reads a top-level `rope_theta` instead and silently falls back to 10,000
-(Qwen3 is trained with 5,000,000). Serving the same AWQ q2 weights in the BFCL
-vLLM env gives `live_simple` 46.51% with `rope_theta` 5,000,000 and 1.55% with
-10,000, with the same unparseable-call failures seen above. HellaSwag, MMLU
-and IFEval run in transformers 5.x and are not affected. Checkpoints saved
-from now on also get the top-level key (`src/config_compat.py`).
+- AWQ does much less damage than RTN, on general benchmarks (+6 to +18
+  points) and on tool calling (`simple_python` 71.75% vs 1.00%,
+  `live_simple` 46.51% vs 3.10%).
+- q2 RTN still collapses on BFCL with the correct RoPE base: almost every
+  failure is an unparseable call (394 of 396 on `simple_python`). Its
+  99.21% on `live_irrelevance` comes from failing to emit a call, not from
+  abstaining.
+- q2 AWQ is still well below BF16. Unparseable calls remain its main
+  failure (83 of 113 on `simple_python`), and it rarely emits multiple
+  calls (`parallel` 18.00%).
 
-### Recovery: AWQ q2 + OpenHermes-10k KD
+**After OpenHermes-10k KD:**
 
-#### Training configuration
-
-- Teacher: Qwen3-4B-Instruct-2507 (BF16)
-- Degraded model: q2 AWQ from this experiment
-- Recovery method: LoRA distillation (KD)
-- LoRA targets: `gate_proj`, `up_proj`
-- Batch size: 1
-- Gradient accumulation: 32 (effective batch 32; Experiment 2 used 64)
-- Epochs: 1 (297 optimizer steps)
-- Training dataset: `openhermes-10k` (same as Experiment 2)
-- Training examples: 9,500
-- Validation examples: 500
-- Learning rate: `5e-4`
-- LoRA rank/alpha: 64/64
-- Sequence length: 2,048
-- Checkpoints: `ckpts/qwen3_4b_awq2_gate_up_g32_openhermes/`
-- GPU: 2× NVIDIA A100 (40 GB VRAM), DDP
-
-#### Results
-
-| Dataset | Category | BF16 | q2 RTN + KD | q2 AWQ | q2 AWQ + KD | Recovery % |
-|---|---|---:|---:|---:|---:|---:|
-| HellaSwag | `acc,none` | 52.55% | 48.31% | 45.92% | 48.39% | 37.25% |
-| HellaSwag | `acc_norm,none` | 69.10% | 64.29% | 60.70% | 64.16% | 41.19% |
-| MMLU | Overall accuracy | 70.55% | 62.43% | 58.80% | 63.52% | 40.17% |
-| MMLU | STEM | 71.55% | 62.64% | – | 62.00% | – |
-| MMLU | Other | 74.54% | 66.72% | – | 67.11% | – |
-| MMLU | Social sciences | 80.47% | 71.63% | – | 74.20% | – |
-| MMLU | Humanities | 60.74% | 53.45% | – | 55.18% | – |
-| IFEval | Prompt-level strict | 83.36% | 74.68% | 66.36% | 71.16% | 28.24% |
-| IFEval | Instruction-level strict | 88.37% | 82.13% | – | 80.34% | – |
-| IFEval | Prompt-level loose | 86.51% | 77.82% | – | 75.05% | – |
-| IFEval | Instruction-level loose | 90.41% | 84.53% | – | 83.09% | – |
-
-Recovery % is the share of the q2 AWQ → BF16 gap closed by KD. The q2 AWQ
-HellaSwag values come from a re-run in the same environment as the KD model
-(`acc_norm` 60.70% vs 60.55% above); MMLU and IFEval come from the table
-above, which reports only these metrics.
-
-#### Takeaway
-
-- After KD, AWQ and RTN end up close on general benchmarks: HellaSwag is
-  tied (64.16% vs 64.29% `acc_norm`), MMLU is +1.09 points for AWQ (mostly
-  social sciences +2.57 and humanities +1.73), and IFEval is 1.4–3.5 points
+- KD recovers nearly all tool calling for both quantizers without any
+  tool-calling data: 90–100% of BF16 in every call-required category.
+  Unparseable calls mostly disappear (RTN + KD on `live_simple`: 7, down
+  from 243), and the remaining failures are mostly wrong argument values.
+- AWQ and RTN end up close. BFCL is split: AWQ is ahead on `live_simple`
+  (+3.49 points) and `live_multiple` (+4.36), and RTN is ahead on `parallel`
+  (+3.00) and `live_irrelevance` (+4.52). General benchmarks are also close:
+  HellaSwag is tied, MMLU is +1.09 for AWQ, and IFEval is 1.4–3.5 points
   lower for AWQ.
-- AWQ's head start shrinks with recovery: the AWQ adapter closes 28–41% of
-  its smaller remaining gap, while the RTN adapter closed 61–76% of a larger
-  one. Both KD models keep 85–95% of BF16.
-- The two KD runs differ in effective batch (32 vs 64) and GPU, and each
-  score is a single run (IFEval has 541 prompts, about ±2 points), so
-  differences of about 2 points or less are not conclusive.
+- AWQ's head start shrinks with recovery. On general benchmarks, KD closes
+  22–46% of AWQ's smaller gap to BF16, vs 61–76% of RTN's larger gap. Both
+  KD models keep 85–93% of BF16.
+- Both KD models abstain less than BF16 on `live_irrelevance` (72.62% and
+  68.10% vs 81.11%).
+- The two KD runs differ in effective batch and GPU, and each score is from
+  a single run, so differences of about 2 points or less are not conclusive.
