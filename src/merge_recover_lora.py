@@ -76,8 +76,10 @@ def main() -> None:
 
     try:
         from .adapters import add_lora_adapters
+        from .config_compat import write_legacy_rope_keys
     except ImportError:  # Also support: python src/merge_recover_lora.py
         from src.adapters import add_lora_adapters
+        from src.config_compat import write_legacy_rope_keys
 
     base_model = args.base_model.expanduser().resolve()
     adapter_dir = args.adapter_dir.expanduser().resolve()
@@ -117,6 +119,7 @@ def main() -> None:
     _merge(model)
     output_dir.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(output_dir, safe_serialization=True)
+    write_legacy_rope_keys(output_dir)
     _copy_tokenizer_files(base_model, output_dir)
 
     print(f"Wrapped {replaced} target Linear modules")

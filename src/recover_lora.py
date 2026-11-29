@@ -9,6 +9,7 @@ from dataclasses import asdict, fields
 from pathlib import Path
 
 from .adapters import LoRALinear, add_lora_adapters
+from .config_compat import write_legacy_rope_keys
 from .distillation import accuracy_recovery_percentage, distillation_loss
 from .gate_up_quantization import quantize_gate_up_projections
 from .model_utils import load_model, load_tokenizer, set_seed
@@ -33,6 +34,7 @@ def save_degraded_model(config: RecoverLoRAConfig) -> None:
     destination = Path(config.degraded_model)
     destination.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(destination)
+    write_legacy_rope_keys(destination)
 
     # Do not reserialize the tokenizer with the training environment's
     # Transformers version.  Newer versions can write Qwen's

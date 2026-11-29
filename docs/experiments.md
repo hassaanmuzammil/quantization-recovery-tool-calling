@@ -394,3 +394,67 @@ size 32), no recovery training. Calibrated on 256 OpenHermes examples
 - AWQ clearly beats RTN on general benchmarks (+8 to +17 points).
 - Tool calling barely improves (0.00% → 6.59%; BF16 is 79.46%), so the
   tool-calling collapse is not an artifact of RTN.
+
+**Note (2026-11-28): the BFCL row above is invalid; rerun pending.** The
+quantized checkpoints are saved with transformers 5.x, which stores RoPE only
+as `rope_parameters` in `config.json`. The BFCL serving stack (transformers
+4.x) reads a top-level `rope_theta` instead and silently falls back to 10,000
+(Qwen3 is trained with 5,000,000). Serving the same AWQ q2 weights in the BFCL
+vLLM env gives `live_simple` 46.51% with `rope_theta` 5,000,000 and 1.55% with
+10,000, with the same unparseable-call failures seen above. HellaSwag, MMLU
+and IFEval run in transformers 5.x and are not affected. Checkpoints saved
+from now on also get the top-level key (`src/config_compat.py`).
+
+### Recovery: AWQ q2 + OpenHermes-10k KD
+
+#### Training configuration
+
+- Teacher: Qwen3-4B-Instruct-2507 (BF16)
+- Degraded model: q2 AWQ from this experiment
+- Recovery method: LoRA distillation (KD)
+- LoRA targets: `gate_proj`, `up_proj`
+- Batch size: 1
+- Gradient accumulation: 32 (effective batch 32; Experiment 2 used 64)
+- Epochs: 1 (297 optimizer steps)
+- Training dataset: `openhermes-10k` (same as Experiment 2)
+- Training examples: 9,500
+- Validation examples: 500
+- Learning rate: `5e-4`
+- LoRA rank/alpha: 64/64
+- Sequence length: 2,048
+- Checkpoints: `ckpts/qwen3_4b_awq2_gate_up_g32_openhermes/`
+- GPU: 2× NVIDIA A100 (40 GB VRAM), DDP
+
+#### Results
+
+| Dataset | Category | BF16 | q2 RTN + KD | q2 AWQ | q2 AWQ + KD | Recovery % |
+|---|---|---:|---:|---:|---:|---:|
+| HellaSwag | `acc,none` | 52.55% | 48.31% | 45.92% | 48.39% | 37.25% |
+| HellaSwag | `acc_norm,none` | 69.10% | 64.29% | 60.70% | 64.16% | 41.19% |
+| MMLU | Overall accuracy | 70.55% | 62.43% | 58.80% | 63.52% | 40.17% |
+| MMLU | STEM | 71.55% | 62.64% | – | 62.00% | – |
+| MMLU | Other | 74.54% | 66.72% | – | 67.11% | – |
+| MMLU | Social sciences | 80.47% | 71.63% | – | 74.20% | – |
+| MMLU | Humanities | 60.74% | 53.45% | – | 55.18% | – |
+| IFEval | Prompt-level strict | 83.36% | 74.68% | 66.36% | 71.16% | 28.24% |
+| IFEval | Instruction-level strict | 88.37% | 82.13% | – | 80.34% | – |
+| IFEval | Prompt-level loose | 86.51% | 77.82% | – | 75.05% | – |
+| IFEval | Instruction-level loose | 90.41% | 84.53% | – | 83.09% | – |
+
+Recovery % is the share of the q2 AWQ → BF16 gap closed by KD. The q2 AWQ
+HellaSwag values come from a re-run in the same environment as the KD model
+(`acc_norm` 60.70% vs 60.55% above); MMLU and IFEval come from the table
+above, which reports only these metrics.
+
+#### Takeaway
+
+- After KD, AWQ and RTN end up close on general benchmarks: HellaSwag is
+  tied (64.16% vs 64.29% `acc_norm`), MMLU is +1.09 points for AWQ (mostly
+  social sciences +2.57 and humanities +1.73), and IFEval is 1.4–3.5 points
+  lower for AWQ.
+- AWQ's head start shrinks with recovery: the AWQ adapter closes 28–41% of
+  its smaller remaining gap, while the RTN adapter closed 61–76% of a larger
+  one. Both KD models keep 85–95% of BF16.
+- The two KD runs differ in effective batch (32 vs 64) and GPU, and each
+  score is a single run (IFEval has 541 prompts, about ±2 points), so
+  differences of about 2 points or less are not conclusive.

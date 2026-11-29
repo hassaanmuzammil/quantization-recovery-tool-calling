@@ -13,6 +13,12 @@ watch nvidia-smi
 # Cancel job
 scancel JOB_ID
 
+# Download models/datasets into $HF_HOME/hub (run on coe-hpc1, which has internet)
+bash scripts/download_hf_model.sh Qwen/Qwen3-4B-Instruct-2507 cdbee75f17c01a7cc42f958dc650907174af0554
+bash scripts/download_hf_model.sh Qwen/Qwen3.5-4B 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+bash scripts/download_hf_model.sh teknium/openhermes "" dataset
+bash scripts/download_hf_model.sh Rowan/hellaswag "" dataset
+
 python -m benchmarks.run_benchmark \
   --benchmark hellaswag \
   --method degraded \

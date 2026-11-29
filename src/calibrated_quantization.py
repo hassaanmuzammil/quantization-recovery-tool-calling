@@ -35,6 +35,8 @@ from llmcompressor.modifiers.quantization import GPTQModifier, QuantizationModif
 from llmcompressor.modifiers.transform.awq import AWQMapping, AWQModifier
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from .config_compat import write_legacy_rope_keys
+
 TOKENIZER_FILES = (
     "tokenizer_config.json",
     "tokenizer.json",
@@ -71,12 +73,23 @@ def _parser() -> argparse.ArgumentParser:
         "the OpenHermes-10k KD training set",
     )
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument(
+        "--calib-data",
+        default=None,
+        help="Local path to openhermes.json; use on nodes without internet "
+        "instead of streaming teknium/openhermes from the Hub",
+    )
     return parser
 
 
 def _calibration_set(tokenizer, args: argparse.Namespace) -> Dataset:
     """OpenHermes rows rendered with the model's chat template."""
-    stream = load_dataset("teknium/openhermes", split="train", streaming=True)
+    if args.calib_data:
+        stream = load_dataset(
+            "json", data_files=str(Path(args.calib_data).expanduser()), split="train", streaming=True
+        )
+    else:
+        stream = load_dataset("teknium/openhermes", split="train", streaming=True)
     rows = []
     for example in islice(stream, args.calib_offset, None):
         user = "\n\n".join(
@@ -178,6 +191,7 @@ def main() -> None:
 
     output = Path(args.output).expanduser()
     clean.save_pretrained(output)
+    write_legacy_rope_keys(output)
     # Copy the source tokenizer files verbatim: re-saving with transformers 5.x
     # writes a tokenizer_config that the bfcl/sglang env (transformers 4.x)
     # cannot load, and quantization does not change the tokenizer.

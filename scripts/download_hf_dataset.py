@@ -9,7 +9,7 @@ from transformers import AutoTokenizer
 # Configuration
 # ==========================================
 
-DATASET_NAME = "xlam"  # "fineweb-edu", "c4", "openhermes", "xlam"
+DATASET_NAME = "openhermes"  # "fineweb-edu", "c4", "openhermes", "xlam"
 
 NUM_EXAMPLES = 10_000
 SEED = 42
