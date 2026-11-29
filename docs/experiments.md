@@ -387,15 +387,17 @@ size 32), no recovery training. Calibrated on 256 OpenHermes examples
 | HellaSwag (`acc_norm`) | 69.10% | 52.11% | 60.55% |
 | MMLU | 70.55% | 48.48% | 58.80% |
 | IFEval (prompt-level strict) | 83.36% | 49.54% | 66.36% |
-| BFCL `live_simple` | 79.46% | 0.00% | 6.59% |
+| BFCL `live_simple` | 79.46% | 3.10% | 46.51% |
 
 ### Takeaway
 
 - AWQ clearly beats RTN on general benchmarks (+8 to +17 points).
-- Tool calling barely improves (0.00% → 6.59%; BF16 is 79.46%), so the
-  tool-calling collapse is not an artifact of RTN.
+- AWQ also does much less damage to tool calling: `live_simple` 46.51% vs
+  3.10% for RTN (BF16: 79.46%). RTN still collapses with the correct RoPE
+  base: 243 of its 250 failures are unparseable calls.
 
-**Note (2026-11-28): the BFCL row above is invalid; rerun pending.** The
+**Note (2026-11-28): the BFCL row was rerun with the correct RoPE base.** It
+first read 0.00% (q2 RTN) and 6.59% (q2 AWQ). The
 quantized checkpoints are saved with transformers 5.x, which stores RoPE only
 as `rope_parameters` in `config.json`. The BFCL serving stack (transformers
 4.x) reads a top-level `rope_theta` instead and silently falls back to 10,000
@@ -403,7 +405,10 @@ as `rope_parameters` in `config.json`. The BFCL serving stack (transformers
 vLLM env gives `live_simple` 46.51% with `rope_theta` 5,000,000 and 1.55% with
 10,000, with the same unparseable-call failures seen above. HellaSwag, MMLU
 and IFEval run in transformers 5.x and are not affected. Checkpoints saved
-from now on also get the top-level key (`src/config_compat.py`).
+from now on also get the top-level key (`src/config_compat.py`). All BFCL
+scores in this experiment are from the corrected runs (`score/qwen_q2`,
+`score/qwen_q2_openhermes`, `score/qwen_awq2`, `score/qwen_awq2_openhermes`;
+the 10,000 run is `score/qwen_awq2_theta10k`).
 
 ### Recovery: AWQ q2 + OpenHermes-10k KD
 
@@ -427,24 +432,39 @@ from now on also get the top-level key (`src/config_compat.py`).
 
 #### Results
 
-| Dataset | Category | BF16 | q2 RTN + KD | q2 AWQ | q2 AWQ + KD | Recovery % |
+| Dataset | Category | BF16 | q2 RTN | q2 RTN + KD | q2 AWQ | q2 AWQ + KD |
 |---|---|---:|---:|---:|---:|---:|
-| HellaSwag | `acc,none` | 52.55% | 48.31% | 45.92% | 48.39% | 37.25% |
-| HellaSwag | `acc_norm,none` | 69.10% | 64.29% | 60.70% | 64.16% | 41.19% |
-| MMLU | Overall accuracy | 70.55% | 62.43% | 58.80% | 63.52% | 40.17% |
-| MMLU | STEM | 71.55% | 62.64% | – | 62.00% | – |
-| MMLU | Other | 74.54% | 66.72% | – | 67.11% | – |
-| MMLU | Social sciences | 80.47% | 71.63% | – | 74.20% | – |
-| MMLU | Humanities | 60.74% | 53.45% | – | 55.18% | – |
-| IFEval | Prompt-level strict | 83.36% | 74.68% | 66.36% | 71.16% | 28.24% |
-| IFEval | Instruction-level strict | 88.37% | 82.13% | – | 80.34% | – |
-| IFEval | Prompt-level loose | 86.51% | 77.82% | – | 75.05% | – |
-| IFEval | Instruction-level loose | 90.41% | 84.53% | – | 83.09% | – |
+| HellaSwag | `acc,none` | 52.55% | 39.99% | 48.31% | 45.92% | 48.39% |
+| HellaSwag | `acc_norm,none` | 69.10% | 52.11% | 64.29% | 60.70% | 64.16% |
+| MMLU | Overall accuracy | 70.55% | 48.48% | 62.43% | 59.10% | 63.52% |
+| MMLU | STEM | 71.55% | 46.88% | 62.64% | 58.04% | 62.00% |
+| MMLU | Other | 74.54% | 52.01% | 66.72% | 61.96% | 67.11% |
+| MMLU | Social sciences | 80.47% | 56.71% | 71.63% | 68.77% | 74.20% |
+| MMLU | Humanities | 60.74% | 41.83% | 53.45% | 51.60% | 55.18% |
+| IFEval | Prompt-level strict | 83.36% | 49.54% | 74.68% | 64.33% | 71.16% |
+| IFEval | Instruction-level strict | 88.37% | 62.83% | 82.13% | 74.94% | 80.34% |
+| IFEval | Prompt-level loose | 86.51% | 53.79% | 77.82% | 71.90% | 75.05% |
+| IFEval | Instruction-level loose | 90.41% | 66.07% | 84.53% | 80.46% | 83.09% |
 
-Recovery % is the share of the q2 AWQ → BF16 gap closed by KD. The q2 AWQ
-HellaSwag values come from a re-run in the same environment as the KD model
-(`acc_norm` 60.70% vs 60.55% above); MMLU and IFEval come from the table
-above, which reports only these metrics.
+The q2 AWQ HellaSwag, MMLU and IFEval values come from re-runs in the same
+environment as the KD model (HellaSwag `acc_norm` 60.70% vs 60.55% above;
+MMLU 59.10% vs 58.80% above; IFEval prompt-level strict 64.33% vs 66.36%
+above).
+
+#### BFCL (corrected RoPE)
+
+FC mode, official scores (no format repair). BF16 is the Experiment 6 run.
+
+| Model | `simple_python` (400) | `multiple` (200) | `parallel` (200) | `live_simple` (258) | `live_multiple` (1,053) | `live_irrelevance` (884) |
+|---|---:|---:|---:|---:|---:|---:|
+| BF16 original | 95.25% | 93.00% | 92.50% | 79.46% | 76.45% | 81.11% |
+| q2 RTN | 1.00% | 5.00% | 0.00% | 3.10% | 1.90% | 99.21% |
+| q2 RTN + KD | 94.25% | 92.50% | 86.50% | 72.09% | 68.76% | 72.62% |
+| q2 AWQ | 71.75% | 82.00% | 18.00% | 46.51% | 53.85% | 87.10% |
+| q2 AWQ + KD | 93.75% | 93.00% | 83.50% | 75.58% | 73.12% | 68.10% |
+
+q2 RTN's 99.21% on `live_irrelevance` comes from failing to emit a call, not
+from abstaining.
 
 #### Takeaway
 
@@ -452,9 +472,137 @@ above, which reports only these metrics.
   tied (64.16% vs 64.29% `acc_norm`), MMLU is +1.09 points for AWQ (mostly
   social sciences +2.57 and humanities +1.73), and IFEval is 1.4–3.5 points
   lower for AWQ.
-- AWQ's head start shrinks with recovery: the AWQ adapter closes 28–41% of
+- AWQ's head start shrinks with recovery: the AWQ adapter closes 22–46% of
   its smaller remaining gap, while the RTN adapter closed 61–76% of a larger
   one. Both KD models keep 85–95% of BF16.
+- On BFCL, KD recovers nearly all tool calling for both quantizers without
+  any tool-calling data: 90–100% of BF16 in every call-required category
+  (RTN + KD on `live_simple`: 7 unparseable calls, down from 243). AWQ + KD
+  and RTN + KD are split: AWQ is ahead on `live_simple` (+3.49) and
+  `live_multiple` (+4.36), RTN on `parallel` (+3.00) and `live_irrelevance`
+  (+4.52). Both abstain less than BF16 on `live_irrelevance`.
 - The two KD runs differ in effective batch (32 vs 64) and GPU, and each
   score is a single run (IFEval has 541 prompts, about ±2 points), so
   differences of about 2 points or less are not conclusive.
+
+## Experiment 8: Calibrated 2-bit Quantization (GPTQ) of Gate/Up
+
+### Description
+
+Test whether GPTQ, a second calibrated quantizer, does less damage than RTN,
+and how much OpenHermes-10k KD recovers on top of it. The setup matches the
+q2 AWQ runs in Experiment 7, so the two calibrated quantizers can be
+compared directly (Experiment 9).
+
+### Setup
+
+**Quantization:** GPTQ with the same settings as q2 AWQ (gate/up only, 2-bit,
+group size 32), calibrated on the same 256 OpenHermes examples, none of them
+in OpenHermes-10k. Script: `src/calibrated_quantization.py --method gptq`.
+Unlike AWQ, GPTQ changes only the gate/up weights: every other tensor,
+including `post_attention_layernorm`, is identical to BF16.
+
+**Recovery (q2 GPTQ + KD):** identical to q2 AWQ + KD in Experiment 7:
+
+- Degraded model: q2 GPTQ
+- LoRA rank/alpha 64/64 on `gate_proj`, `up_proj`; learning rate `5e-4`; 1 epoch
+- Batch size 1, gradient accumulation 32 (effective batch 32); 297 optimizer steps
+- Sequence length 2,048; seed 1234
+- GPU: 2× NVIDIA A100 40 GB with DDP
+- Checkpoints: `ckpts/qwen3_4b_gptq2_gate_up_g32_openhermes/`
+
+**BFCL serving:** from `-vllm` copies of both checkpoints whose `config.json`
+is identical to the q2 AWQ copy (top-level `rope_theta` 5,000,000,
+`torch_dtype` bfloat16, `max_position_embeddings` 32,768).
+
+### Results
+
+#### General benchmarks
+
+| Dataset | Category | BF16 | q2 GPTQ | q2 GPTQ + KD |
+|---|---|---:|---:|---:|
+| HellaSwag | `acc,none` | 52.55% | 44.80% | 47.72% |
+| HellaSwag | `acc_norm,none` | 69.10% | 58.88% | 63.34% |
+| MMLU | Overall accuracy | 70.55% | 56.98% | 61.88% |
+| MMLU | STEM | 71.55% | 57.34% | 62.54% |
+| MMLU | Other | 74.54% | 61.44% | 66.69% |
+| MMLU | Social sciences | 80.47% | 65.06% | 72.70% |
+| MMLU | Humanities | 60.74% | 48.50% | 51.18% |
+| IFEval | Prompt-level strict | 83.36% | 70.98% | 73.57% |
+| IFEval | Instruction-level strict | 88.37% | 79.62% | 81.77% |
+| IFEval | Prompt-level loose | 86.51% | 76.89% | 78.74% |
+| IFEval | Instruction-level loose | 90.41% | 83.57% | 85.25% |
+
+#### BFCL
+
+FC mode, official scores (no format repair). BF16 is the Experiment 6 run.
+
+| Model | `simple_python` (400) | `multiple` (200) | `parallel` (200) | `live_simple` (258) | `live_multiple` (1,053) | `live_irrelevance` (884) |
+|---|---:|---:|---:|---:|---:|---:|
+| BF16 original | 95.25% | 93.00% | 92.50% | 79.46% | 76.45% | 81.11% |
+| q2 GPTQ | 52.25% | 66.00% | 17.50% | 30.23% | 54.42% | 73.98% |
+| q2 GPTQ + KD | 92.00% | 91.50% | 26.50% | 67.44% | 68.09% | 53.51% |
+
+## Experiment 9: RTN vs AWQ vs GPTQ, Before and After KD
+
+### Description
+
+Compare the three 2-bit gate/up quantizers (q2 RTN from Experiment 2, q2 AWQ
+from Experiment 7, q2 GPTQ from Experiment 8) before recovery and after
+OpenHermes-10k KD. All three use the same quantization settings (gate/up
+only, 2-bit, group size 32) and the same KD data, LoRA and learning rate.
+
+Each number is the plain average of a benchmark's rows: 2 for HellaSwag, 5
+for MMLU (overall and the four subjects), 4 for IFEval and 5 BFCL
+categories (`simple_python`, `multiple`, `parallel`, `live_simple`,
+`live_multiple`). `live_irrelevance` is left out because it is not on the
+same scale: it rewards making no call, so a model that fails to emit
+parseable calls scores high on it. All BFCL scores are official FC scores
+with the corrected RoPE base (`score/qwen_q2`, `score/qwen_q2_openhermes`,
+`score/qwen_awq2`, `score/qwen_awq2_openhermes`, `score/qwen_gptq2`,
+`score/qwen_gptq2_openhermes`).
+
+### Results
+
+#### Before recovery
+
+| Benchmark | BF16 | q2 RTN | q2 AWQ | q2 GPTQ |
+|---|---:|---:|---:|---:|
+| HellaSwag | 60.82% | 46.05% | 53.31% | 51.84% |
+| MMLU | 71.57% | 49.18% | 59.89% | 57.86% |
+| IFEval | 87.16% | 58.06% | 72.91% | 77.77% |
+| BFCL (5 categories) | 87.33% | 2.20% | 54.42% | 44.08% |
+
+#### After OpenHermes-10k KD
+
+| Benchmark | BF16 | q2 RTN + KD | q2 AWQ + KD | q2 GPTQ + KD |
+|---|---:|---:|---:|---:|
+| HellaSwag | 60.82% | 56.30% | 56.27% | 55.53% |
+| MMLU | 71.57% | 63.37% | 64.40% | 63.00% |
+| IFEval | 87.16% | 79.79% | 77.41% | 79.83% |
+| BFCL (5 categories) | 87.33% | 82.82% | 83.79% | 69.11% |
+
+**Note:** q2 RTN + KD was trained with effective batch 64 on 1× H100
+(Experiment 2); q2 AWQ + KD and q2 GPTQ + KD with effective batch 32 on
+2× A100 (Experiments 7 and 8).
+
+### Takeaway
+
+- **Before KD:** both calibrated quantizers do much less damage than RTN on
+  every benchmark (e.g. BFCL 54.42% AWQ and 44.08% GPTQ vs 2.20% RTN).
+  Between them, AWQ is ahead on HellaSwag (+1.47), MMLU (+2.03) and BFCL
+  (+10.34), and GPTQ is ahead on IFEval (+4.86).
+- **After KD:** the quantizers mostly converge. On HellaSwag, MMLU and IFEval
+  all three are within 2.4 points of each other, and RTN + KD and AWQ + KD
+  are within 1 point on BFCL (82.82% vs 83.79%). The head start of calibration largely
+  disappears once KD is applied.
+- **The exception is GPTQ + KD on BFCL** (69.11%, 14.68 points behind
+  AWQ + KD). On `simple_python`, `multiple` and `live_multiple` it is within
+  1.5–5 points of AWQ + KD, but `parallel` reaches only 26.50% (AWQ + KD:
+  83.50%). On `parallel`, 142 of
+  its 147 failures are a wrong number of calls: in at least 103 of them only
+  the first call is opened with `<tool_call>`, so BFCL parses the later,
+  otherwise well-formed calls as missing.
+- Each score is from a single run. A repeated q2 AWQ evaluation moved IFEval
+  prompt-level strict by about 2 points (Experiment 7), so gaps of about 2
+  points or less are not conclusive.
