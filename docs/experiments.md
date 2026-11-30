@@ -705,3 +705,70 @@ Domain KD data is a small trade-off in both directions: compared with
 OpenHermes KD, xLAM KD gains about 2.5 points on tool calling (mostly
 `live_simple`) and gives up about 1–2 points of general ability, with a
 slight, borderline drop in abstention. Each model is a single run.
+
+## Experiment 11: SFT vs KD on xLAM (q2 RTN)
+
+### Description
+
+Test whether labelled training can take the 2-bit student beyond its
+teacher. q2 RTN is trained with SFT (cross-entropy on the assistant turn,
+no teacher) on xLAM-10k, with the same recipe as Experiment 10 (effective
+batch 32, 2× A100). Checkpoints: `ckpts/qwen3_4b_q2_gate_up_g32_xlam_sft/`.
+This replaces Experiment 5, whose BFCL results were invalidated by the RoPE
+bug.
+
+### Results
+
+Official BFCL scores, with the RoPE fix:
+
+| Category | BF16 (teacher) | q2 + OpenHermes KD | q2 + xLAM KD | **q2 + xLAM SFT** |
+|---|---:|---:|---:|---:|
+| `simple_python` | 95.25 | 94.25 | 95.75 | 93.00 |
+| `multiple` | 93.00 | 92.50 | 92.50 | 91.00 |
+| `parallel` | 92.50 | 86.50 | 89.00 | **92.00** |
+| `live_simple` | 79.46 | 72.09 | 79.07 | 73.26 |
+| `live_multiple` | 76.45 | 68.76 | 70.28 | **74.07** |
+| **Average of the 5 call-required categories** | 87.33 | 82.82 | 85.32 | 84.67 |
+| `live_irrelevance` | 81.11 | 72.62 | 70.36 | **11.76** |
+
+- **It doesn't beat the teacher.** SFT is at or below BF16 in every
+  category. The closest are `parallel` (92.00 vs 92.50) and `live_multiple`
+  (74.07 vs 76.45).
+- **Call-required categories: SFT ≈ KD.** The averages are 84.67 vs 85.32.
+  SFT is better on `parallel` and `live_multiple`, and worse on
+  `live_simple`, by 5.8 points.
+- **Declining to call collapses: 11.76%**, against 81.11% for BF16 and
+  about 70% for both KD models. All 10,000 xLAM examples contain a call, so
+  SFT learns to always call. KD keeps most of the teacher's ability to
+  decline because it matches the teacher's whole probability distribution,
+  not just the labels.
+
+#### General benchmarks
+
+| Dataset | Category | BF16 | q2 RTN | + OpenHermes KD | + xLAM KD | **+ xLAM SFT** |
+|---|---|---:|---:|---:|---:|---:|
+| HellaSwag | `acc,none` | 52.55% | 39.99% | 48.31% | 47.56% | 45.28% |
+| HellaSwag | `acc_norm,none` | 69.10% | 52.11% | 64.29% | 62.45% | **59.24%** |
+| MMLU | Overall accuracy | 70.55% | 48.48% | 62.43% | 60.94% | **57.43%** |
+| MMLU | STEM | 71.55% | 46.88% | 62.64% | 61.62% | 58.36% |
+| MMLU | Other | 74.54% | 52.01% | 66.72% | 65.37% | 60.80% |
+| MMLU | Social sciences | 80.47% | 56.71% | 71.63% | 69.81% | 66.95% |
+| MMLU | Humanities | 60.74% | 41.83% | 53.45% | 51.75% | 48.37% |
+
+IFEval has not been run yet for the SFT model.
+
+- **SFT still recovers most general ability:** MMLU 48.48% → 57.43% (81% of
+  BF16) and HellaSwag `acc_norm` 52.11% → 59.24% (86% of BF16).
+- **It recovers less than KD on the same data:** 3.5 points below xLAM KD
+  on MMLU and 3.2 on HellaSwag `acc_norm`, and 5.0 below OpenHermes KD on
+  both. The drop is similar across all MMLU subjects.
+
+### Takeaway
+
+Labels didn't take the 2-bit student past the teacher. With the same data
+and recipe, SFT matches KD on call-required BFCL categories but loses more
+general ability (3–5 points) and almost all of the ability to decline.
+Training on the labels alone pulls the model towards the task; KD keeps it
+closer to the teacher everywhere. On this data, KD is clearly the better
+recovery method. Single run; IFEval for the SFT model and the BF16 + xLAM
+SFT control are not run yet.
