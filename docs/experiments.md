@@ -584,6 +584,30 @@ FC mode, official scores (no format repair). BF16 is the Experiment 6 run.
 | q2 GPTQ | 52.25% | 66.00% | 17.50% | 30.23% | 54.42% | 73.98% |
 | q2 GPTQ + KD | 92.00% | 91.50% | 26.50% | 67.44% | 68.09% | 53.51% |
 
+#### Format repair (q2 GPTQ + KD)
+
+The main format problem is missing `<tool_call>` tags on the second and later
+calls: 104 of the 142 `parallel` wrong-count failures open only the first
+call with `<tool_call>`, and 32 more leave calls unclosed, so BFCL parses
+only the first call (or none). Rewrapping every call in correct tags
+(`scripts/repair_bfcl_results.py`, which never changes function names or
+arguments) and re-scoring the same outputs gives:
+
+| Model | `simple_python` | `multiple` | `parallel` | `live_simple` | `live_multiple` | `live_irrelevance` |
+|---|---:|---:|---:|---:|---:|---:|
+| q2 AWQ + KD (official, Experiment 7) | 93.75% | 93.00% | 83.50% | 75.58% | 73.12% | 68.10% |
+| q2 GPTQ + KD (official) | 92.00% | 91.50% | 26.50% | 67.44% | 68.09% | 53.51% |
+| q2 GPTQ + KD (format repaired) | 93.00% | 92.50% | 88.50% | 71.71% | 69.23% | 50.00% |
+
+`parallel` rises by 62 points, so the parallel calls themselves are largely
+correct and the loss is formatting. The live categories gain only 1–4 points:
+their remaining errors are content (mostly wrong string argument values).
+After repair, GPTQ + KD is above AWQ + KD on `parallel` (88.50% vs 83.50%)
+but still 3–4 points behind on `live_simple` and `live_multiple`.
+`live_irrelevance` drops because repair turns some unparseable calls, which
+counted as correctly abstaining, into valid calls. The repaired score is a
+diagnostic, not an official BFCL result (`score/qwen_gptq2_openhermes_repaired`).
+
 ## Experiment 9: RTN vs AWQ vs GPTQ, Before and After KD
 
 ### Description
@@ -643,7 +667,9 @@ with the corrected RoPE base (`score/qwen_q2`, `score/qwen_q2_openhermes`,
   83.50%). On `parallel`, 142 of
   its 147 failures are a wrong number of calls: in at least 103 of them only
   the first call is opened with `<tool_call>`, so BFCL parses the later,
-  otherwise well-formed calls as missing.
+  otherwise well-formed calls as missing. With the tags repaired, `parallel`
+  reaches 88.50% (Experiment 8, "Format repair"), so the gap is formatting,
+  not call content.
 - Each score is from a single run. A repeated q2 AWQ evaluation moved IFEval
   prompt-level strict by about 2 points (Experiment 7), so gaps of about 2
   points or less are not conclusive.
