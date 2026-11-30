@@ -51,7 +51,9 @@ All three model states were evaluated on the same benchmark examples: 10,042 for
 The one-epoch Recover-LoRA run recovered a substantial portion of the HellaSwag degradation (64.6% accuracy recovery), but much less on MMLU (21.9%) and IFEval (18.2–24.9% depending on the metric). This suggests the adapter can restore some general behavior, while recovering broader knowledge and instruction-following reliability remains more difficult under the current synthetic-data and short-training setup.
 
 
-## Experiment 2: Qwen3-4B Performance Recovery (Gate/Up 2-bit quantization)
+## Experiment 2: Qwen3-4B Performance Recovery (Gate/Up 2-bit quantization) \*
+
+> **\* Partly deprecated.** The BFCL results in this experiment (the BFCL row, the failure analysis and the formatting-repaired scores) are invalid: the models were served with the wrong RoPE base (`rope_theta` 10,000 instead of 5,000,000; see Experiment 7, "BFCL issue: wrong RoPE base"). HellaSwag, MMLU and IFEval are not affected. Corrected BFCL results for q2 and q2 + OpenHermes KD are in Experiment 7.
 
 ### Description
 
@@ -135,7 +137,9 @@ lost knowledge: with the formatting repaired, the recovered model reaches
 general knowledge, instruction following and the content of tool calls, but
 not to the exact output structure that tool calling requires.
 
-## Experiment 3: Qwen3-4B Quantization Damage Analysis (BFCL-v4 FC mode)
+## Experiment 3: Qwen3-4B Quantization Damage Analysis (BFCL-v4 FC mode) \*
+
+> **\* Deprecated.** All quantized-model results in this experiment are invalid: the models were served with the wrong RoPE base (`rope_theta` 10,000 instead of 5,000,000; see Experiment 7, "BFCL issue: wrong RoPE base"). The BF16 row is not affected. Corrected q2 results are in Experiment 7; q4 has not been re-run.
 
 ### Description
 
@@ -185,7 +189,9 @@ q2 keeps only 14%. The extra-`}` failure comes from quantization itself,
 since BF16 never produces it and q4 produces it without any recovery
 training.
 
-## Experiment 4: Domain-Specific vs General KD Data (xLAM vs OpenHermes)
+## Experiment 4: Domain-Specific vs General KD Data (xLAM vs OpenHermes) \*
+
+> **\* Deprecated.** All results in this experiment are invalid: the models were served with the wrong RoPE base (`rope_theta` 10,000 instead of 5,000,000; see Experiment 7, "BFCL issue: wrong RoPE base"). Superseded by Experiment 10.
 
 ### Description
 
@@ -244,7 +250,9 @@ ability to choose functions and fill arguments. Neither dataset fixes the
 extra-`}` closing error, which is the main remaining gap to BF16, so
 switching to domain data alone does not close it.
 
-## Experiment 5: Supervised Fine-Tuning of the 2-bit Model (xLAM)
+## Experiment 5: Supervised Fine-Tuning of the 2-bit Model (xLAM) \*
+
+> **\* Deprecated.** All results in this experiment are invalid: the models were served with the wrong RoPE base (`rope_theta` 10,000 instead of 5,000,000; see Experiment 7, "BFCL issue: wrong RoPE base"). Superseded by Experiment 11.
 
 ### Description
 
@@ -293,7 +301,9 @@ repaired, SFT equals KD (about 83% of BF16), even with ground-truth labels.
 That points to the 2-bit model with a rank-64 gate/up adapter as the limit
 on content (single seed, one epoch, 10,000 examples).
 
-## Experiment 6: BFCL Six-Category Evaluation
+## Experiment 6: BFCL Six-Category Evaluation \*
+
+> **\* Deprecated.** All non-BF16 results in this experiment (both tables and the takeaways) are invalid: the models were served with the wrong RoPE base (`rope_theta` 10,000 instead of 5,000,000; see Experiment 7, "BFCL issue: wrong RoPE base"). Corrected results are in Experiments 7–11; q4 has not been re-run.
 
 ### Description
 
