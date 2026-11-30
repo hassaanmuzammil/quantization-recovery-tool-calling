@@ -1,4 +1,4 @@
-# Does Quantization Recovery Generalize to Tool-Calling Reliability?
+# Distilling 2-Bit LLMs Back: The Role of Quantizer and Recovery Data and Their Effect on General Benchmarks and Tool Calling
 
 **Contents**
 
