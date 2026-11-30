@@ -637,3 +637,71 @@ with the corrected RoPE base (`score/qwen_q2`, `score/qwen_q2_openhermes`,
 - Each score is from a single run. A repeated q2 AWQ evaluation moved IFEval
   prompt-level strict by about 2 points (Experiment 7), so gaps of about 2
   points or less are not conclusive.
+
+## Experiment 10: Domain KD Data on q2 RTN (xLAM vs OpenHermes)
+
+### Description
+
+Re-run of Experiment 4 with the corrected RoPE base and the matched recipe
+of Experiments 7–8 (effective batch 32, 2× A100). q2 RTN is recovered with
+KD on xLAM-10k instead of OpenHermes-10k; everything else is identical.
+Checkpoints: `ckpts/qwen3_4b_q2_gate_up_g32_xlam/`.
+
+### Results
+
+#### BFCL
+
+xLAM KD beats OpenHermes KD on q2 RTN, but only modestly. Official BFCL
+scores, with the RoPE fix:
+
+| Category | q2 RTN | + OpenHermes KD | + xLAM KD | Difference | McNemar p |
+|---|---:|---:|---:|---:|---:|
+| `simple_python` | 1.00 | 94.25 | 95.75 | +1.50 | 0.21 |
+| `multiple` | 5.00 | 92.50 | 92.50 | 0.00 | 1.0 |
+| `parallel` | 0.00 | 86.50 | 89.00 | +2.50 | 0.33 |
+| `live_simple` | 3.10 | 72.09 | **79.07** | **+6.98** | **0.006** |
+| `live_multiple` | 1.90 | 68.76 | 70.28 | +1.52 | 0.17 |
+| **Average of the 5 call-required categories** | 2.20 | 82.82 | **85.32** | **+2.50** | **0.002** |
+| `live_irrelevance` | 99.21 | 72.62 | 70.36 | −2.26 | 0.07 |
+
+- **xLAM KD comes out ahead overall:** +2.5 points across the five
+  call-required categories. On the same test items, the two models disagree
+  205 times, and xLAM KD is the one that's right 125 of those times
+  (p = 0.002).
+- **The gain is concentrated on `live_simple`:** +7 points, which brings it
+  to BF16 (79.07 vs 79.46). xLAM KD has fewer wrong argument values there
+  (26 vs 41).
+- **No real change elsewhere:** the other categories move by 0–2.5 points,
+  none of them significant.
+- **Declining to call drops slightly:** 2.3 points lower on
+  `live_irrelevance`, which is borderline (p = 0.07). That's far milder than
+  the large drop the earlier invalid results showed. All 10,000 xLAM
+  examples contain a call, so a drop was the expected risk.
+
+#### General benchmarks
+
+| Dataset | Category | BF16 | q2 RTN | + OpenHermes KD | + xLAM KD | Difference |
+|---|---|---:|---:|---:|---:|---:|
+| HellaSwag | `acc,none` | 52.55% | 39.99% | 48.31% | 47.56% | −0.75 |
+| HellaSwag | `acc_norm,none` | 69.10% | 52.11% | 64.29% | 62.45% | −1.84 |
+| MMLU | Overall accuracy | 70.55% | 48.48% | 62.43% | 60.94% | −1.49 |
+| MMLU | STEM | 71.55% | 46.88% | 62.64% | 61.62% | −1.02 |
+| MMLU | Other | 74.54% | 52.01% | 66.72% | 65.37% | −1.35 |
+| MMLU | Social sciences | 80.47% | 56.71% | 71.63% | 69.81% | −1.82 |
+| MMLU | Humanities | 60.74% | 41.83% | 53.45% | 51.75% | −1.70 |
+
+IFEval has not been run yet for xLAM KD. The OpenHermes KD values are the
+ones reported in Experiments 2 and 7.
+
+- **xLAM KD still recovers most general ability** without any general-text
+  data: HellaSwag `acc_norm` 52.11% → 62.45% (90% of BF16) and MMLU
+  48.48% → 60.94% (86% of BF16).
+- **It is slightly below OpenHermes KD on every row** (0.8–1.8 points):
+  consistent, but small, about the size of run-to-run variation.
+
+### Takeaway
+
+Domain KD data is a small trade-off in both directions: compared with
+OpenHermes KD, xLAM KD gains about 2.5 points on tool calling (mostly
+`live_simple`) and gives up about 1–2 points of general ability, with a
+slight, borderline drop in abstention. Each model is a single run.
