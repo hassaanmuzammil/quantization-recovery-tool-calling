@@ -808,3 +808,53 @@ Training on the labels alone pulls the model towards the task; KD keeps it
 closer to the teacher everywhere. On this data, KD is clearly the better
 recovery method. Single run; IFEval for the SFT model and the BF16 + xLAM
 SFT control are not run yet.
+
+## Experiment 12: Real 2-bit Inference: Speed, Memory and Accuracy
+
+### Description
+
+Earlier experiments use fake quantization: 2-bit values stored in BF16, which
+saves no memory or time. Here gate/up are stored as real packed 2-bit weights
+(3 bits per weight including scales) and run with a custom Triton kernel,
+with an unmerged rank-64 LoRA on gate/up. Two questions: does the real model
+match the fake one, and how much memory and speed does it save? Full details:
+[speed_memory_benchmark.md](speed_memory_benchmark.md).
+
+Setup: RTN q2 (group size 32, as in Experiment 2). Accuracy uses the trained
+OpenHermes-10k adapter on WikiText-2 (16 × 512 tokens) and 4 chat prompts.
+Speed uses random LoRA weights of the same size, batch size 1, HF `generate`,
+1× RTX 5080.
+
+### Results
+
+**Accuracy: real vs fake**
+
+| Model | Perplexity | KL vs BF16 | Top-1 agreement vs BF16 |
+|---|---:|---:|---:|
+| BF16 | 15.43 | 0 | 100% |
+| q2 + LoRA (fake) | 19.89 | 0.401 | 72.73% |
+| q2 + LoRA (real) | 19.90 | 0.401 | 72.69% |
+
+Real vs fake directly: KL 0.0009, same top token 98.3% of the time, identical
+greedy generations on all 4 prompts.
+
+**Speed and memory**
+
+| Model | VRAM after load | Peak VRAM | Prefill 2048 tokens | Decode |
+|---|---:|---:|---:|---:|
+| BF16 | 8.05 GB | 8.51 GB | 374 ms | 38.9 tok/s |
+| BF16 + LoRA | 8.16 GB | 8.71 GB | 414 ms | 35.0 tok/s |
+| q2 + LoRA (real) | **5.27 GB** | **5.78 GB** | 409 ms | **48.0 tok/s** |
+
+### Takeaway
+
+- **The fake-quant results transfer to real 2-bit.** The difference between
+  real and fake (KL 0.0009) is about 450× smaller than the quantization
+  damage (KL 0.95).
+- **Real q2 + LoRA uses 35% less VRAM and decodes 1.23× faster than BF16.**
+  Prefill speed is unchanged.
+- **The unmerged LoRA costs speed:** without it, real q2 decodes at 65.8 tok/s
+  (1.69× BF16). Fusing the LoRA kernels or using CUDA graphs could recover
+  part of this.
+- Limits: single speed run; only RTN and the OpenHermes adapter checked;
+  BFCL and IFEval not re-run on the real 2-bit model.
